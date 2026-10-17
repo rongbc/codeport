@@ -53,6 +53,11 @@ export function createDocumentLinkProvider(codeport: CodePort): vscode.DocumentL
       if (!config.enabled) return [];
 
       const options: TargetOptions = { searchPaths: config.codeLinkSearchPaths };
+      // The note may be opened by a path outside the workspace (the symlinked
+      // `note/` vault), where `getWorkspaceFolder` reports nothing; a *relative*
+      // search path is useless without a root, so ask CodePort for the same one
+      // the resolver uses.
+      const workspaceRoot = codeport.workspaceRootFor(document);
 
       const links: vscode.DocumentLink[] = [];
       const text = document.getText();
@@ -62,7 +67,7 @@ export function createDocumentLinkProvider(codeport: CodePort): vscode.DocumentL
       while ((match = LINK_RE.exec(text)) !== null) {
         const filePart = match[1]!;
         const line = match[2] ? Number.parseInt(match[2], 10) : undefined;
-        const resolved = resolveTarget(document, filePart, options);
+        const resolved = resolveTarget(document, filePart, options, workspaceRoot);
         if (!resolved) continue;
 
         let uri = vscode.Uri.file(resolved);
@@ -90,13 +95,14 @@ export function createDocumentLinkProvider(codeport: CodePort): vscode.DocumentL
 function resolveTarget(
   document: vscode.TextDocument,
   candidate: string,
-  options: TargetOptions
+  options: TargetOptions,
+  workspaceRoot: string | undefined
 ): string | undefined {
   if (path.isAbsolute(candidate)) {
     return isFile(candidate) ? candidate : undefined;
   }
 
-  for (const base of relativeBases(document, options)) {
+  for (const base of relativeBases(document, options, workspaceRoot)) {
     const resolved = path.resolve(base, candidate);
     if (isFile(resolved)) return resolved;
   }
@@ -109,9 +115,12 @@ function resolveTarget(
  * then the Markdown file's own directory. Duplicates collapse, so a configured
  * path equal to the workspace root costs one `stat`, not two.
  */
-function relativeBases(document: vscode.TextDocument, options: TargetOptions): string[] {
+function relativeBases(
+  document: vscode.TextDocument,
+  options: TargetOptions,
+  workspaceRoot: string | undefined
+): string[] {
   const bases: string[] = [];
-  const workspaceRoot = vscode.workspace.getWorkspaceFolder(document.uri)?.uri.fsPath;
 
   for (const configured of options.searchPaths) {
     if (path.isAbsolute(configured)) {

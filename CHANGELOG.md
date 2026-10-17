@@ -2,6 +2,43 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.6] - 2026-10-17
+
+### Fixed
+
+- **A note opened by a path outside the workspace now resolves.** The mention's root came from
+  `vscode.workspace.getWorkspaceFolder(document.uri)`, so a document opened at a path that no folder owns —
+  this repository's `note/` symlink, where VS Code reports nothing for the real path — left the single
+  resolver `isAvailable() == false`. The pipeline then skipped the engine entirely: zero candidates, a bare
+  "no definition found", and `[no resolver ran]` in the log, although the index held the symbol and
+  `codegraph query` answered it. `CodePort.workspaceRootFor()` now falls back to the window's own folders,
+  preferring one that has a graph, and traces which root it used. That is a heuristic only in a multi-root
+  window; with one folder it is the only answer.
+- **The miss is explained instead of silent.** The status-bar hint used to return an empty string when no
+  folder owned the document; it now says so ("this file is not inside a workspace folder"), which is the one
+  case the fallback cannot help with — a window with no folder open at all.
+- **Hover names the defining file relative to the root it actually used.** The provenance path was computed
+  against `getWorkspaceFolder()`, which is empty for those same documents, so it rendered as a path from the
+  process working directory.
+- **Path links keep the workspace's bases in those same notes.** `DocumentLinkProvider` still took its root
+  from `getWorkspaceFolder()`, so a *relative* `codeport.codeLink.searchPaths` entry — this workspace's
+  `nuttx` — was dropped and the only base left was the note's own directory: `libs/libc/stdio/lib_printf.c:43`
+  stayed plain text while the identical mention in a note opened through `note/` linked. It now asks
+  `CodePort.workspaceRootFor()` for the same root the resolver uses. Absolute entries and the note's own
+  directory were never affected.
+- `test/activation.test.ts` gained two end-to-end tests for exactly this: a notes directory reached through a
+  `note/` symlink, a document opened by its real path outside the workspace, and (a) a definition that still
+  comes back with the workspace's root in the log, (b) a path link that still resolves through a relative
+  search path. 101 tests pass.
+
+### Changed
+
+- **The README is task-oriented.** Quick start (install → `codegraph index` → F12), a capability table, one
+  worked note, the settings that matter and a troubleshooting table; the ranking signals, the build-narrowing
+  rules, the supported-language catalogue and the "how it works" tour stay in `docs/ARCHITECTURE.md`, where
+  they already were. The install steps no longer cite a version number, and the requirement to have a folder
+  open no longer claims the note must live inside it.
+
 ## [0.2.5] - 2026-09-20
 
 ### Changed

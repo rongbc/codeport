@@ -270,7 +270,10 @@ jump to the wrong place instead of failing loudly — so both are pinned by test
 
 The graph root itself is found by walking up from a file looking for `.codegraph/codegraph.db`,
 reimplemented locally (rather than through the SDK) so that `isAvailable()` stays synchronous and correct
-before the SDK has been loaded.
+before the SDK has been loaded. The walk starts at the workspace folder that owns the document. A document
+opened by a path outside every folder — the symlinked `note/` vault is the case here, and VS Code reports no
+owning folder for it — falls back to the window's own folders, the first that has a graph; that is a
+heuristic only when the window has several roots, and with one it is the only answer.
 
 ### Capability boundary
 

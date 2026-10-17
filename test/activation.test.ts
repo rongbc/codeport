@@ -48,6 +48,7 @@ int main(void) {
 
 let workspace: string;
 let customRoot: string;
+let outsideRoot: string;
 let handle: ReturnType<typeof installVscodeStub>;
 let extension: { activate(context: unknown): unknown; deactivate(): Promise<void> };
 
@@ -68,6 +69,13 @@ before(() => {
   fs.writeFileSync(path.join(workspace, 'vendor', 'bundled.min.js'), '// bundled\n');
   customRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'codeport-extra-'));
   fs.writeFileSync(path.join(customRoot, 'outside.log'), 'outside\n');
+
+  // A notes directory reached through a symlink inside the workspace, the way the
+  // real vault is: `note/` -> `../eos_note/nuttx`. VS Code reports no workspace
+  // folder for the real path, which is the case the fallback root exists for.
+  outsideRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'codeport-vault-'));
+  fs.writeFileSync(path.join(outsideRoot, 'notes.md'), 'Call `nx_start()` to boot.\n');
+  fs.symlinkSync(outsideRoot, path.join(workspace, 'note'));
 
   // The graph lives *in the workspace*, and `filePath` is relative to it — as the
   // real CodeGraph reports it.
@@ -156,15 +164,15 @@ after(async () => {
     delete process.env.CODEGRAPH_SDK_PATH;
     fs.rmSync(workspace, { recursive: true, force: true });
     fs.rmSync(customRoot, { recursive: true, force: true });
+    fs.rmSync(outsideRoot, { recursive: true, force: true });
   }
 });
 
 let documentCounter = 0;
 
-function fakeDocument(text: string): any {
+/** A Markdown document at `fsPath`; nothing on disk is needed to resolve. */
+function documentAt(fsPath: string, text: string): any {
   const lines = text.split('\n');
-  const name = `notes-${++documentCounter}.md`;
-  const fsPath = path.join(workspace, 'docs', name);
   return {
     uri: { fsPath, toString: () => `file://${fsPath}` },
     version: 1,
@@ -181,6 +189,10 @@ function fakeDocument(text: string): any {
       return { line: lines.length - 1, character: 0 };
     },
   };
+}
+
+function fakeDocument(text: string): any {
+  return documentAt(path.join(workspace, 'docs', `notes-${++documentCounter}.md`), text);
 }
 
 const token = { isCancellationRequested: false };
@@ -228,6 +240,53 @@ test('the pipeline log names the engine that answered', () => {
   const log = handle.stub.logLines.join('\n');
   assert.match(log, /\[pipeline\] resolved "nx_start"/, `log: ${log}`);
   assert.match(log, /codegraph=1/);
+});
+
+test('a note opened by its real path outside the workspace still resolves', async () => {
+  const provider = handle.providers.get('definition');
+  // The note lives inside the workspace only through `note/`, and VS Code reports
+  // no workspace folder for the real path it was opened by.
+  const document = documentAt(
+    path.join(outsideRoot, 'notes.md'),
+    'Call `nx_start()` to boot.\n'
+  );
+  assert.equal(handle.vscode.workspace.getWorkspaceFolder(document.uri), undefined);
+
+  const result = await provider.provideDefinition(document, { line: 0, character: 15 }, token);
+  assert.ok(result, `expected a definition; log: ${handle.stub.logLines.join(' | ')}`);
+  assert.equal(result[0].uri.fsPath, path.join(workspace, 'a.c'));
+  assert.equal(result[0].range.start.line, 6);
+
+  const log = handle.stub.logLines.join('\n');
+  assert.match(log, /document outside the workspace; using /, `log: ${log}`);
+  assert.match(log, /codegraph=1/);
+
+  // The hover names the defining file relative to the root it actually used.
+  const hover = await handle.providers
+    .get('hover')
+    .provideHover(document, { line: 0, character: 8 }, token);
+  assert.ok(hover);
+  assert.match(String(hover.contents.value), /a\.c:7/, `got: ${String(hover.contents.value)}`);
+});
+
+test('path links in a note opened outside the workspace keep the workspace bases', async () => {
+  // `vendor` is a *relative* `codeport.codeLink.searchPaths` entry, so it can only
+  // resolve against a workspace root — the same fallback the resolver uses.
+  const document = documentAt(
+    path.join(outsideRoot, 'notes.md'),
+    'See `vendor/bundled.min.js` next to `outside.log`.\n'
+  );
+  const links = await handle.providers
+    .get('documentLink')
+    .provideDocumentLinks(document, token);
+  const targets = (links ?? [])
+    .filter((link: any) => link.target)
+    .map((link: any) => link.target.fsPath);
+
+  assert.ok(
+    targets.includes(path.join(workspace, 'vendor', 'bundled.min.js')),
+    `the workspace-relative search path must still apply; got ${JSON.stringify(targets)}`
+  );
 });
 
 test('hover reports the definition site and provenance', async () => {

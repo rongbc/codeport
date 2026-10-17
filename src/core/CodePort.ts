@@ -12,7 +12,8 @@
  * parts unit-testable. Note where the project root comes from: CodePort used to
  * run a project detector to decide which language server to start. CodeGraph owns
  * that question now — it finds its own graph by walking up from a file — so the
- * workspace folder is all that is left to look up.
+ * workspace folder is all that is left to look up. A document opened by a path
+ * outside every folder still gets one; see {@link CodePort.workspaceRootFor}.
  */
 
 import * as vscode from 'vscode';
@@ -137,6 +138,31 @@ export class CodePort {
     return this.parserCache.get(document.uri.toString(), document.version, document.getText());
   }
 
+  /**
+   * The project root a mention in `document` is resolved against.
+   *
+   * The workspace folder that owns the document wins. A document can instead be
+   * opened by a path outside every folder — a note reached through a symlink
+   * (`note/` -> `../eos_note/nuttx`) is exactly the case this extension exists
+   * for, and VS Code reports no owning folder for the real path — so the window's
+   * own folders are the only defensible answer left, a folder with a graph first.
+   * That is a heuristic only when the window has several roots; with one, it is
+   * the only answer.
+   */
+  workspaceRootFor(document: vscode.TextDocument): string | undefined {
+    const folder = vscode.workspace.getWorkspaceFolder(document.uri);
+    if (folder) return folder.uri.fsPath;
+
+    const roots = (vscode.workspace.workspaceFolders ?? []).map((each) => each.uri.fsPath);
+    const chosen = roots.find((root) => findGraphRoot(root) !== undefined) ?? roots[0];
+    this.logger.trace(
+      chosen
+        ? `document outside the workspace; using ${chosen}`
+        : 'document outside the workspace and no workspace folder is open'
+    );
+    return chosen;
+  }
+
   /** The symbol mention under (or just left of) a cursor position. */
   symbolAtPosition(
     document: vscode.TextDocument,
@@ -159,7 +185,7 @@ export class CodePort {
       documentUri,
       position: reference.range.start,
       language: reference.language,
-      workspaceRoot: vscode.workspace.getWorkspaceFolder(document.uri)?.uri.fsPath,
+      workspaceRoot: this.workspaceRootFor(document),
       isCancelled: token ? () => token.isCancellationRequested : undefined,
     };
 

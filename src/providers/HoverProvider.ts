@@ -59,10 +59,7 @@ export function createHoverProvider(codeport: CodePort): vscode.HoverProvider {
 
       const targetPath = tryUriToPath(best.location.uri);
       const display = targetPath
-        ? path.relative(
-            vscode.workspace.getWorkspaceFolder(document.uri)?.uri.fsPath ?? '',
-            targetPath
-          ) || targetPath
+        ? path.relative(codeport.workspaceRootFor(document) ?? '', targetPath) || targetPath
         : best.location.uri;
       markdown.appendMarkdown(
         `\n\n$(file-code) \`${display}:${best.location.range.start.line + 1}\``

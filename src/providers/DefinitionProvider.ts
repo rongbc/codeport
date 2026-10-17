@@ -51,8 +51,8 @@ export function createDefinitionProvider(codeport: CodePort): vscode.DefinitionP
 
 /** Explain the usual reason a lookup misses. */
 async function graphHint(codeport: CodePort, document: vscode.TextDocument): Promise<string> {
-  const root = vscode.workspace.getWorkspaceFolder(document.uri)?.uri.fsPath;
-  if (!root) return '';
+  const root = codeport.workspaceRootFor(document);
+  if (!root) return ' — this file is not inside a workspace folder';
   const summary = await codeport.graphSummary(root);
   if (!summary) {
     return ` — no CodeGraph index covers this folder; run "codegraph index ${root}"`;
