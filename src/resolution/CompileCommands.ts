@@ -9,17 +9,20 @@
  * the exact list of translation units one build compiles, written by `bear -- make`,
  * CMake's `CMAKE_EXPORT_COMPILE_COMMANDS`, `ninja -t compdb`, and friends.
  *
- * This signal is deliberately narrow, and it is an **optimization, not a filter**:
+ * The signal has two forms, and both are **C/C++ only** (a compilation database
+ * is a C/C++ concept; a database that also lists another language must not
+ * reorder that language's symbols):
  *
- * - It only ever **adds** evidence. Notes are where platforms get compared, so a
- *   note legitimately mentions symbols the current `.config` does not build
- *   (another board, another arch, `sim:nsh`). Demoting or dropping those
- *   candidates would break exactly the jumps CodePort exists for.
- * - It is **C/C++ only**, because a compilation database is a C/C++ concept. A
- *   database that also lists generated assembly or a mixed-language project must
- *   not silently reorder symbols of other languages.
- * - Failure is never an error. No database, unreadable JSON, a database left over
- *   from another platform: no signal, and the jump behaves exactly as before.
+ * - **Membership**: the candidate's file is one of the build's translation units.
+ * - **Target**: the candidate's file lives in a directory whose name the build's
+ *   `-march`/`-mcpu`/`--target` names. A header is never a translation unit, so
+ *   `sched_unlock.c` compiling `up_interrupt_context` is invisible to membership;
+ *   `arch/arm/include/armv7-m/irq.h` is visible to the target, because
+ *   `-march=armv7-m` names its directory.
+ *
+ * Failure is never an error. No database, unreadable JSON, a database left over
+ * from another platform, flags that name no directory: no signal, and the jump
+ * behaves exactly as before.
  */
 
 import fs from 'node:fs';
@@ -31,7 +34,16 @@ export const COMPILE_COMMANDS_FILE = 'compile_commands.json';
 /** Directory names a one-level child scan never descends into. */
 const SKIP_DIRECTORIES = new Set(['node_modules']);
 
-/** A parsed database, reduced to the question the resolver asks of it. */
+/**
+ * Flags whose value names the architecture or CPU the compiler targets.
+ *
+ * Tuning flags are deliberately absent: `-mtune=cortex-m3` changes scheduling,
+ * not which header a project selects. `-mabi` and `-mfpu` are absent too — they
+ * describe a calling convention or a feature set, not a platform directory.
+ */
+const TARGET_FLAGS = new Set(['-march', '-mcpu', '--target', '-target']);
+
+/** A parsed database, reduced to the questions the resolver asks of it. */
 export interface CompileCommandsDb {
   /** Absolute path of the JSON this came from, for the log and the hover. */
   readonly path: string;
@@ -39,6 +51,18 @@ export interface CompileCommandsDb {
   readonly count: number;
   /** True when `file` is one of the build's translation units. */
   has(file: string): boolean;
+  /** The architecture/CPU names the build's flags select, lower-cased. */
+  readonly targets: ReadonlySet<string>;
+  /**
+   * The directory segment in `file`'s path that matches a build target, when
+   * there is one.
+   *
+   * This is how a definition inside a header can still be tied to the build: a
+   * header is never a translation unit, but `arch/arm/include/armv7-m/irq.h`
+   * lives under the very directory `-march=armv7-m` names, while its siblings
+   * (`armv7-a/`, `armv8-m/`, `sim/`) do not.
+   */
+  targetFor(file: string): string | undefined;
 }
 
 interface CachedDb {
@@ -64,6 +88,64 @@ function isInside(candidate: string, parent: string): boolean {
   return !relative.startsWith('..') && !path.isAbsolute(relative);
 }
 
+/**
+ * Split a `command` string into words.
+ *
+ * Enough of the shell's word splitting for a compiler command line: a quoted
+ * path stays one word and the quotes are dropped. Entries that use `arguments`
+ * never come through here.
+ */
+function splitCommand(command: string): string[] {
+  const words: string[] = [];
+  for (const match of command.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)) {
+    words.push(match[1] ?? match[2] ?? match[3]!);
+  }
+  return words;
+}
+
+/**
+ * Add the architecture names one flag value selects.
+ *
+ * `armv8-a+crc` is ARMv8-A with optional features; a comma-separated value lists
+ * several targets. Both reduce to the directory-name candidates, lower-cased
+ * because a path segment is compared case-insensitively.
+ */
+function addTarget(into: Set<string>, raw: string): void {
+  for (const value of raw.toLowerCase().split(',')) {
+    const base = value.split('+')[0]!.trim();
+    if (base.length > 0) into.add(base);
+  }
+}
+
+/** Collect `-march`/`-mcpu`/`--target` values from one compiler command line. */
+function collectTargets(args: readonly string[], into: Set<string>): void {
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index]!;
+    const separator = arg.indexOf('=');
+    if (separator > 0 && TARGET_FLAGS.has(arg.slice(0, separator))) {
+      addTarget(into, arg.slice(separator + 1));
+      continue;
+    }
+
+    if (TARGET_FLAGS.has(arg)) {
+      const value = args[index + 1];
+      if (value !== undefined) {
+        addTarget(into, value);
+        index += 1;
+      }
+    }
+  }
+}
+
+/** A directory of `file` whose name a build target names, if any. */
+function targetDirectoryIn(file: string, targets: ReadonlySet<string>): string | undefined {
+  if (targets.size === 0) return undefined;
+  for (const segment of path.dirname(file).split(path.sep)) {
+    if (targets.has(segment.toLowerCase())) return segment;
+  }
+  return undefined;
+}
+
 /** Read and reduce one database. Every failure answers `undefined`. */
 function parseCompileCommands(file: string): CompileCommandsDb | undefined {
   let entries: unknown;
@@ -77,14 +159,28 @@ function parseCompileCommands(file: string): CompileCommandsDb | undefined {
 
   const base = path.dirname(file);
   const units = new Set<string>();
+  const targets = new Set<string>();
 
   for (const entry of entries) {
-    const record = entry as { file?: unknown; directory?: unknown } | null;
+    const record = entry as {
+      file?: unknown;
+      directory?: unknown;
+      arguments?: unknown;
+      command?: unknown;
+    } | null;
     if (!record || typeof record.file !== 'string') continue;
+
     const directory = typeof record.directory === 'string' ? record.directory : base;
     // `file` is absolute in most generators and relative to `directory` in the
     // ones that follow the specification literally, so resolve against both.
     units.add(pathKey(path.resolve(base, directory, record.file)));
+
+    const args = Array.isArray(record.arguments)
+      ? record.arguments.filter((value): value is string => typeof value === 'string')
+      : typeof record.command === 'string'
+        ? splitCommand(record.command)
+        : [];
+    collectTargets(args, targets);
   }
 
   // A database that lists nothing is a database that says nothing.
@@ -94,6 +190,8 @@ function parseCompileCommands(file: string): CompileCommandsDb | undefined {
     path: path.resolve(file),
     count: units.size,
     has: (candidate: string) => units.has(pathKey(candidate)),
+    targets,
+    targetFor: (candidate: string) => targetDirectoryIn(candidate, targets),
   };
 }
 

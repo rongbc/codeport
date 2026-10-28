@@ -12,11 +12,13 @@
  * CodeGraph has no macro node kind at all.
  *
  * One thing the graph *cannot know* is patched in here: which of N same-named
- * definitions the current build actually compiles. For C/C++ projects with a
+ * definitions the current build actually uses. For C/C++ projects with a
  * `compile_commands.json`, the build database **replaces** the graph's list when
- * it has an answer for the name, and the linker's own weak/strong rule then breaks
- * the remaining tie — a C/C++-only optimization that turns a twenty-entry Peek
- * list into the one definition the build links. It is never applied when the
+ * it has an answer for the name — a translation unit the build compiles, or a
+ * directory its `-march`/`-mcpu` names, which is how a header gets an answer
+ * without ever appearing in the database. The linker's own weak/strong rule then
+ * breaks the remaining tie — a C/C++-only optimization that turns a twenty-entry
+ * Peek list into the one definition the build uses. It is never applied when the
  * database has no answer, so notes about a platform the workspace is not
  * configured for still resolve. See `CompileCommands.ts` and `WeakLinkage.ts`.
  */
@@ -35,7 +37,7 @@ import {
   type ResolveContext,
   type SymbolResolver,
 } from './Resolver.ts';
-import { BUILD_SIGNAL, STRONG_DEFINITION, rankCandidate } from './Ranking.ts';
+import { BUILD_SIGNAL, BUILD_TARGET, STRONG_DEFINITION, rankCandidate } from './Ranking.ts';
 import { isWeakDefinition } from './WeakLinkage.ts';
 
 /**
@@ -176,19 +178,30 @@ export class CodegraphResolver implements SymbolResolver {
         },
       });
 
-      // C/C++ only: a compilation database is a C/C++ artifact.
+      // C/C++ only: a compilation database is a C/C++ artifact. Two facts are
+      // read from it — translation-unit membership and the target directory a
+      // file lives under — and they never stack, because a header is not a unit.
       const inBuild = build !== undefined && isCFamilyLanguage(hit.language) && build.has(hit.file);
-      const reasons = inBuild ? [...ranking.reasons, BUILD_SIGNAL.reason] : ranking.reasons;
+      const buildTarget =
+        !inBuild && build !== undefined && isCFamilyLanguage(hit.language)
+          ? build.targetFor(hit.file)
+          : undefined;
+
+      const reasons = [...ranking.reasons];
+      if (inBuild) reasons.push(BUILD_SIGNAL.reason);
+      else if (buildTarget) reasons.push(`${BUILD_TARGET.reason} ${buildTarget}`);
+      const buildPoints = inBuild ? BUILD_SIGNAL.points : buildTarget ? BUILD_TARGET.points : 0;
 
       scored.push({
         hit,
         inBuild,
+        buildTarget,
         candidate: {
           location: {
             uri: pathToUri(hit.file),
             range: candidateRange(hit.line, hit.column, hit.endLine, hit.endColumn),
           },
-          rank: ranking.rank + (inBuild ? BUILD_SIGNAL.points : 0),
+          rank: ranking.rank + buildPoints,
           source: this.id,
           reason: reasons.join(', '),
           symbol: {
@@ -224,20 +237,29 @@ export interface ScoredCandidate {
   readonly hit: CodegraphHit;
   /** True when the file is a C-family translation unit of the current build. */
   readonly inBuild: boolean;
+  /**
+   * The directory segment a build target names, when `hit.file` lives under one.
+   * Only set when the file is not a translation unit itself.
+   */
+  readonly buildTarget?: string;
   readonly candidate: ResolutionCandidate;
 }
 
 /**
  * The build's own opinion, applied after ranking.
  *
- * A static graph cannot tell which of N same-named definitions a build compiles,
- * and the mention's evidence scores them all alike — so for NuttX's
+ * A static graph cannot tell which of N same-named definitions a build uses, and
+ * the mention's evidence scores them all alike — so for NuttX's
  * one-definition-per-chip ARCH hooks the graph offers twenty equally good answers
  * and the Peek list is a coin flip. When the project has a compilation database
  * *and it has an answer for this name*, that answer replaces the graph's list:
  *
- * 1. C-family candidates in the build are kept; C-family candidates outside it are
- *    dropped. The alternatives are, by construction, not part of this build.
+ * 1. C-family candidates the build selects are kept; C-family candidates outside
+ *    it are dropped. Selection is translation-unit membership when the name is
+ *    defined in a unit, and otherwise the **target directory** the build's
+ *    `-march`/`-mcpu` names — which is the only way a header such as
+ *    `arch/arm/include/armv7-m/irq.h` can be told apart from its `armv7-a`,
+ *    `armv8-m` and `sim` siblings without a preprocessor.
  * 2. Candidates of **another language are never dropped**. A build database is a
  *    C/C++ artifact and must not hide a Python or Rust definition of one name.
  * 3. Among the survivors, a **strong definition beats a weak one** — that is what
@@ -254,17 +276,21 @@ export function narrowToBuild(
 ): ScoredCandidate[] {
   if (!build) return [...scored];
 
-  const inBuild = scored.filter((entry) => entry.inBuild);
-  if (inBuild.length === 0) return [...scored];
+  // Membership is the direct answer, so it wins when it exists; the target only
+  // decides for a name the build defines in headers.
+  const compiled = scored.filter((entry) => entry.inBuild);
+  const selected =
+    compiled.length > 0 ? compiled : scored.filter((entry) => entry.buildTarget !== undefined);
+  if (selected.length === 0) return [...scored];
 
-  const strong = inBuild.filter(
+  const strong = selected.filter(
     (entry) => !isWeakDefinition(entry.hit.file, entry.hit.line, entry.hit.name)
   );
 
-  // Every build candidate is weak: there is nothing for the linker to prefer, so
-  // the whole list stays and the mention's evidence orders it.
-  const droppedWeak = strong.length > 0 && strong.length < inBuild.length;
-  const survivors = new Set(droppedWeak ? strong : inBuild);
+  // Every selected candidate is weak: there is nothing for the linker to prefer,
+  // so the whole list stays and the mention's evidence orders it.
+  const droppedWeak = strong.length > 0 && strong.length < selected.length;
+  const survivors = new Set(droppedWeak ? strong : selected);
   const kept = scored.filter(
     (entry) => survivors.has(entry) || !isCFamilyLanguage(entry.hit.language)
   );

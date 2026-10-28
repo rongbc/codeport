@@ -65,7 +65,9 @@ nxsched_add_readytorun(tcb);
 - Hovering any of them says why that definition was picked.
 
 A name with several definitions opens the usual Peek list. In C/C++ projects that have a
-`compile_commands.json`, that list can narrow to the one definition the build actually compiles.
+`compile_commands.json`, that list narrows to the one definition the build uses — the translation unit it
+compiles, or the architecture directory its `-march`/`-mcpu` names, which is how an arch-specific header
+gets a precise jump too.
 
 ## Path links
 

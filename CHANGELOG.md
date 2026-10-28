@@ -2,6 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.7] - 2026-10-28
+
+### Fixed
+
+- **An architecture-specific header now jumps to the one this build selects.** `up_interrupt_context` is a
+  static inline in every `arch/*/irq.h`, and a header is never a translation unit — so build membership had
+  no answer and fourteen equally-evidenced candidates opened a Peek list, while clangd in the same project
+  jumped straight to `arch/arm/include/armv7-m/irq.h`. The compilation database already knows the answer:
+  its `-march`/`-mcpu`/`--target` names the architecture directory, and `narrowToBuild()` now treats a
+  candidate under that directory the way it treats a compiled unit. Membership still wins when the name is
+  defined in a unit; another language is still never dropped; and a database whose flags name no directory
+  changes nothing, so notes about a platform the workspace is not configured for keep resolving.
+  `CompileCommands.ts` reads both database shapes (`arguments` and `command`) and normalises
+  `armv8-a+crc`-style values; the ranking reason reads `build target armv7-m`.
+
 ## [0.2.6] - 2026-10-17
 
 ### Fixed

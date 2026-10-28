@@ -62,8 +62,8 @@ nxsched_add_readytorun(tcb);
 - `include/nx/sched.h:42` 打开该文件第 42 行。
 - 悬停其中任何一个都会说明为什么选中这个定义。
 
-同名多定义会给出通常的 Peek 列表。C/C++ 项目若有 `compile_commands.json`，列表可以收窄成这次构建真正使用的
-那个定义。
+同名多定义会给出通常的 Peek 列表。C/C++ 项目若有 `compile_commands.json`，列表收窄成这次构建真正使用的那个
+定义——它编译的翻译单元，或 `-march`/`-mcpu` 指定的架构目录，所以架构相关头文件也能精准跳转。
 
 ## 路径链接
 

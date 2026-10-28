@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   BUILD_SIGNAL,
+  BUILD_TARGET,
   MAX_RANK,
   STRONG_DEFINITION,
   containerAgrees,
@@ -442,10 +443,21 @@ const DUPLICATE_FIXTURE = {
   ],
 };
 
-/** Write a compilation database into `dir`; `units` are relative to `dir`. */
-function writeCompileCommands(dir: string, units: readonly string[]): string {
+/**
+ * Write a compilation database into `dir`; `units` are relative to `dir` and
+ * `compilerArgs` is the command line every unit was compiled with.
+ */
+function writeCompileCommands(
+  dir: string,
+  units: readonly string[],
+  compilerArgs: readonly string[] = []
+): string {
   const cdb = path.join(dir, COMPILE_COMMANDS_FILE);
-  const entries = units.map((file) => ({ directory: dir, file }));
+  const entries = units.map((file) => ({
+    directory: dir,
+    file,
+    ...(compilerArgs.length > 0 ? { arguments: compilerArgs } : {}),
+  }));
   fs.writeFileSync(cdb, JSON.stringify(entries, null, 2));
   return cdb;
 }
@@ -613,6 +625,205 @@ test('narrowing happens before the 20-candidate cap', async () => {
   }
 });
 
+/**
+ * NuttX's header shape: `up_interrupt_context` is a static inline in mutually
+ * exclusive arch headers — none of them a translation unit, so build membership
+ * alone cannot tell them apart.
+ */
+const HEADER_FIXTURE = {
+  nodes: [
+    node({
+      id: 'arm',
+      name: 'up_interrupt_context',
+      qualifiedName: 'nx::up_interrupt_context',
+      filePath: 'nuttx/arch/arm/include/arm/irq.h',
+      startLine: 239,
+      endLine: 242,
+    }),
+    node({
+      id: 'armv6-m',
+      name: 'up_interrupt_context',
+      qualifiedName: 'nx::up_interrupt_context',
+      filePath: 'nuttx/arch/arm/include/armv6-m/irq.h',
+      startLine: 373,
+      endLine: 376,
+    }),
+    node({
+      id: 'armv7-m',
+      name: 'up_interrupt_context',
+      qualifiedName: 'nx::up_interrupt_context',
+      filePath: 'nuttx/arch/arm/include/armv7-m/irq.h',
+      startLine: 523,
+      endLine: 526,
+    }),
+    node({
+      id: 'armv8-m',
+      name: 'up_interrupt_context',
+      qualifiedName: 'nx::up_interrupt_context',
+      filePath: 'nuttx/arch/arm/include/armv8-m/irq.h',
+      startLine: 498,
+      endLine: 501,
+    }),
+    node({
+      id: 'sim',
+      name: 'up_interrupt_context',
+      qualifiedName: 'nx::up_interrupt_context',
+      filePath: 'nuttx/arch/sim/include/irq.h',
+      startLine: 164,
+      endLine: 167,
+    }),
+  ],
+};
+
+test('the build target narrows a header to the architecture it selects', async () => {
+  const root = fakeGraphRoot(scratch(), HEADER_FIXTURE);
+  // A header is never in the database, but `-march=armv7-m` names the very
+  // directory whose `irq.h` the compiler would include — the one fact that
+  // separates it from `armv7-a/`, `armv8-m/` and `sim/`.
+  writeCompileCommands(root, ['nuttx/sched/sched/sched_unlock.c'], [
+    'arm-none-eabi-gcc',
+    '-march=armv7-m',
+    '-mtune=cortex-m3',
+    '-mthumb',
+  ]);
+
+  const { resolver, service } = await resolverFor();
+  try {
+    const outcome = await resolver.resolve({
+      ...context,
+      workspaceRoot: root,
+      language: 'c',
+      reference: {
+        ...context.reference,
+        name: 'up_interrupt_context',
+        container: 'nx',
+        kindHint: 'function',
+      },
+    });
+
+    assert.equal(outcome.candidates.length, 1, 'the other architectures are dropped, not offered');
+    const best = outcome.candidates[0]!;
+    assert.equal(best.symbol?.id, 'armv7-m');
+    assert.equal(best.rank, MAX_RANK + 1, 'the target is the one signal past MAX_RANK');
+    assert.ok(best.reason?.endsWith(`${BUILD_TARGET.reason} armv7-m`), `got: ${best.reason}`);
+  } finally {
+    service.closeAll();
+  }
+});
+
+test('a build that names no target leaves the header list alone', async () => {
+  const root = fakeGraphRoot(scratch(), HEADER_FIXTURE);
+  // `-mtune` tunes scheduling without selecting an architecture, so no directory
+  // can be preferred and every arch header survives — a note about `sim` still
+  // offers `sim`.
+  writeCompileCommands(root, ['nuttx/sched/sched/sched_unlock.c'], [
+    'arm-none-eabi-gcc',
+    '-mtune=cortex-m3',
+  ]);
+
+  const { resolver, service } = await resolverFor();
+  try {
+    const outcome = await resolver.resolve({
+      ...context,
+      workspaceRoot: root,
+      language: 'c',
+      reference: { ...context.reference, name: 'up_interrupt_context' },
+    });
+
+    assert.equal(outcome.candidates.length, 5);
+    for (const found of outcome.candidates) {
+      assert.ok(!found.reason?.includes(BUILD_TARGET.reason), `got: ${found.reason}`);
+    }
+  } finally {
+    service.closeAll();
+  }
+});
+
+test('the build target never hides a candidate of another language', async () => {
+  const root = fakeGraphRoot(scratch(), {
+    nodes: [
+      node({ id: 'header', name: 'up_interrupt_context', language: 'c', filePath: 'arch/armv7-m/irq.h', startLine: 10 }),
+      node({ id: 'python', name: 'up_interrupt_context', language: 'python', filePath: 'tools/irq.py', startLine: 4 }),
+    ],
+  });
+  writeCompileCommands(root, ['src/main.c'], ['gcc', '-march=armv7-m']);
+
+  const { resolver, service } = await resolverFor();
+  try {
+    const outcome = await resolver.resolve({
+      ...context,
+      workspaceRoot: root,
+      language: 'c',
+      reference: { ...context.reference, name: 'up_interrupt_context' },
+    });
+    const byId = new Map(outcome.candidates.map((found) => [found.symbol?.id, found]));
+
+    assert.equal(byId.get('header')!.rank, 3, 'exact name + language + the target');
+    assert.ok(byId.get('header')!.reason?.includes(`${BUILD_TARGET.reason} armv7-m`));
+    assert.equal(byId.get('python')!.rank, 0, 'a Python candidate is not reordered by a C database');
+    assert.ok(!byId.get('python')!.reason?.includes(BUILD_TARGET.reason));
+  } finally {
+    service.closeAll();
+  }
+});
+
+test('a translation unit of the build wins over a target directory', async () => {
+  const root = fakeGraphRoot(scratch(), {
+    nodes: [
+      node({ id: 'unit', name: 'up_allocate_heap', language: 'c', filePath: 'arch/chip/allocateheap.c', startLine: 60 }),
+      node({ id: 'header', name: 'up_allocate_heap', language: 'c', filePath: 'arch/armv7-m/irq.h', startLine: 10 }),
+    ],
+  });
+  writeCompileCommands(root, ['arch/chip/allocateheap.c'], ['gcc', '-march=armv7-m']);
+
+  const { resolver, service } = await resolverFor();
+  try {
+    const outcome = await resolver.resolve({
+      ...context,
+      workspaceRoot: root,
+      language: 'c',
+      reference: { ...context.reference, name: 'up_allocate_heap' },
+    });
+
+    assert.deepEqual(
+      outcome.candidates.map((found) => found.symbol?.id),
+      ['unit'],
+      'membership is the direct answer; the target only decides for headers'
+    );
+  } finally {
+    service.closeAll();
+  }
+});
+
+test('build targets are read from arguments and from a command line', () => {
+  const root = scratch();
+  fs.writeFileSync(
+    path.join(root, COMPILE_COMMANDS_FILE),
+    JSON.stringify([
+      {
+        directory: root,
+        file: 'a.c',
+        arguments: ['gcc', '-march=armv8-a+crc', '-mcpu', 'cortex-a53', 'a.c'],
+      },
+      { directory: root, file: 'b.c', command: `/usr/bin/cc -march=armv7-m -I"${root}/inc" -c b.c` },
+      { directory: root, file: 'c.c', arguments: ['gcc', '--target=aarch64-none-elf', 'c.c'] },
+    ])
+  );
+
+  const db = new CompileCommandsIndex().find(root, root);
+  assert.deepEqual(
+    [...(db?.targets ?? [])].sort(),
+    ['aarch64-none-elf', 'armv7-m', 'armv8-a', 'cortex-a53'].sort()
+  );
+
+  // Only a whole directory segment counts, compared case-insensitively.
+  assert.equal(db?.targetFor(path.join(root, 'arch/armv7-m/irq.h')), 'armv7-m');
+  assert.equal(db?.targetFor(path.join(root, 'arch/ARMV7-M/irq.h')), 'ARMV7-M');
+  assert.equal(db?.targetFor(path.join(root, 'arch/armv7-a/irq.h')), undefined);
+  // A file *named* after the target is not a directory named after it.
+  assert.equal(db?.targetFor(path.join(root, 'src/armv7-m')), undefined);
+});
+
 test('the build signal never touches a non-C candidate, and the lookup is injectable', async () => {
   const root = fakeGraphRoot(scratch(), {
     nodes: [
@@ -634,6 +845,8 @@ test('the build signal never touches a non-C candidate, and the lookup is inject
         asked.push(file);
         return true;
       },
+      targets: new Set<string>(),
+      targetFor: () => undefined,
     }),
   });
 

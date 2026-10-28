@@ -72,7 +72,7 @@ src/
 ├── resolution/
 │   ├── Resolver.ts              SymbolResolver, ResolveContext, ResolutionResult, candidate
 │   ├── Ranking.ts               the evidence signals, and the reasons they produce
-│   ├── CompileCommands.ts       `compile_commands.json` discovery, parsing and cache (build signal)
+│   ├── CompileCommands.ts       `compile_commands.json` discovery, parsing and cache (unit membership and build target)
 │   ├── WeakLinkage.ts           weak-linkage detection on a definition line (strong beats weak)
 │   ├── ResolverPipeline.ts      ordered run, per-resolver error isolation, merge
 │   └── CodegraphResolver.ts     the one engine
@@ -145,13 +145,14 @@ agreeing signals minus contradicting ones.
 | mention shape agrees with the kind | `+1` |
 | qualifier contradicts | `−1` |
 | language contradicts | `−1` |
-| the candidate's file is in the project's `compile_commands.json` | `+1` |
+| the candidate's file is a translation unit of the build, or lives under a directory its `-march`/`-mcpu` names | `+1` |
 
 A fully corroborated hit therefore ranks `4`; a bare `` `nx_start` `` with no fence ranks `1`.
 
 The last row is not a `rankCandidate` signal: a *mention* cannot agree or disagree with a build. It is
-added by `CodegraphResolver` while it assembles the candidates, from `resolution/CompileCommands.ts`, and
-it is the one signal that can take a candidate to `MAX_RANK + 1`.
+added by `CodegraphResolver` while it assembles the candidates, from `resolution/CompileCommands.ts`. The
+two build facts never stack — a header is not a translation unit — so it is the one signal that can take a
+candidate to `MAX_RANK + 1`.
 
 ### Build narrowing
 
@@ -159,12 +160,16 @@ it is the one signal that can take a candidate to `MAX_RANK + 1`.
 it has an answer for the name.** A graph is a static view of a whole tree, so a NuttX-style ARCH hook
 (`up_allocate_heap`, one definition per chip) comes back as twenty equally-evidenced candidates ordered by
 `(file_path, start_line)` — a property of the code, not of the build — and a Peek list is a coin flip. A
-compilation database is the one artifact that knows which of those files the current build compiles
+compilation database is the one artifact that knows which of those files the current build uses
 (`bear -- make`, CMake, `ninja -t compdb`), and "which definition does *this* build use" is the only
 question a jump should answer. `narrowToBuild()` in `CodegraphResolver.ts` applies it in three steps:
 
-1. **C-family candidates in the build are kept, the rest of the C-family list is dropped.** The
-   alternatives are, by construction, not part of this build.
+1. **C-family candidates the build selects are kept, the rest of the C-family list is dropped.** The
+   alternatives are, by construction, not part of this build. Selection is translation-unit membership
+   when the name is defined in a unit, and otherwise the directory a build target names: a header is never
+   in the database, but `arch/arm/include/armv7-m/irq.h` sits under the directory `-march=armv7-m` names,
+   while its `armv7-a`, `armv8-m` and `sim` siblings do not. Without a preprocessor, that directory match is
+   the one static fact that separates mutually exclusive arch headers.
 2. **Another language is never dropped.** A build database is a C/C++ artifact and must not hide a Python or
    Rust definition of one name; those candidates survive narrowing untouched.
 3. **A strong definition beats a weak one.** Both `up_allocate_heap` files can be translation units of the
@@ -173,17 +178,18 @@ question a jump should answer. `narrowToBuild()` in `CodegraphResolver.ts` appli
    definition's own source line, which is the only place it exists in a graph built without a preprocessor
    and without a link step.
 
-Narrowing runs **before** the `MAX_CANDIDATES` cap, so the definition a build compiles is found even when a
+Narrowing runs **before** the `MAX_CANDIDATES` cap, so the definition a build uses is found even when a
 name-ordered query would have pushed it past the cap.
 
 Four properties keep that narrowing honest:
 
 - **No answer means no narrowing.** A note legitimately mentions symbols the current `.config` does not
-  build (another board, `sim:nsh`, and the note is where the two are compared). When no candidate is in the
-  build, nothing is dropped and the full list comes back with its mention evidence — exactly as before.
-- **Failure is not an error.** No database, unreadable JSON, a database from another platform: no
-  narrowing, no signal. Discovery walks up from the Markdown file but never leaves the workspace, so a
-  `note/` symlink pointing elsewhere cannot pick up an unrelated build.
+  build (another board, `sim:nsh`, and the note is where the two are compared). When the build selects no
+  candidate — no unit and no target directory — nothing is dropped and the full list comes back with its
+  mention evidence, exactly as before.
+- **Failure is not an error.** No database, unreadable JSON, a database from another platform, flags that
+  name no directory: no narrowing, no signal. Discovery walks up from the Markdown file but never leaves the
+  workspace, so a `note/` symlink pointing elsewhere cannot pick up an unrelated build.
 - **Weak linkage is read conservatively.** Only the exact line the graph points at, only the text in front
   of the symbol's own name, and only when a strong candidate exists to prefer. A miss costs a Peek list; a
   false positive would hide the right answer.
@@ -324,7 +330,7 @@ its configuration lives in the project's `codegraph.json` and `.codegraph/` dire
 |---|---|
 | `test/markdown.test.ts` | inline/fenced extraction, keyword and path/URL skipping, CommonMark backtick rules, cursor resolution |
 | `test/codegraph.test.ts` | the two coordinate/path conversions, kind mapping, container derivation, graph discovery, SDK lookup and loading, the per-root index cache |
-| `test/resolution.test.ts` | every ranking signal and contradiction, kinds/qualifier agreement, merge ordering, pipeline error isolation and cancellation, the resolver end to end over a fixture graph, build narrowing (CDB lookup, no-answer fallback, strong-over-weak, cap interaction) and its database finder/parse/cache |
+| `test/resolution.test.ts` | every ranking signal and contradiction, kinds/qualifier agreement, merge ordering, pipeline error isolation and cancellation, the resolver end to end over a fixture graph, build narrowing (CDB lookup, no-answer fallback, strong-over-weak, target-matched headers, cap interaction) and its database finder/parse/cache, including `-march`/`-mcpu` extraction from `arguments` and `command` |
 | `test/activation.test.ts` | **the real esbuild bundle** on a stubbed VS Code API and a temporary project: provider/command registration, definition, hover provenance, hover source fallback, references with exact call sites, **path links** (any file type, the note's own directory, configured absolute/workspace-relative search paths) |
 | `test/degradation.test.ts` | no index, an unopenable index, a macro that cannot be indexed, and path links in all three states |
 | `test/architecture.test.ts` | the enforced invariants: nothing below `core/` imports `vscode`, no TypeScript parameter properties, CodeGraph is never statically imported, contributed/registered/read settings stay consistent |

@@ -48,9 +48,11 @@ export interface Ranking {
  * The most evidence a single **mention** can contribute (see `rankCandidate`).
  *
  * `CodegraphResolver` can take one candidate one point above this with
- * {@link BUILD_SIGNAL}: that point is evidence about the candidate's file and the
- * project's build, not about the mention, so it is added where the candidates are
- * assembled rather than here.
+ * {@link BUILD_SIGNAL} or {@link BUILD_TARGET}: that point is evidence about the
+ * candidate's file and the project's build, not about the mention, so it is added
+ * where the candidates are assembled rather than here. The two build signals never
+ * stack — a file cannot be both a translation unit and a header — so the ceiling
+ * stays `MAX_RANK + 1`.
  */
 export const MAX_RANK = 4;
 
@@ -69,6 +71,22 @@ export const MAX_RANK = 4;
 export const BUILD_SIGNAL = {
   points: 1,
   reason: 'in compile_commands.json',
+} as const;
+
+/**
+ * The build-target signal, contributed by `CodegraphResolver`.
+ *
+ * A header is never a compilation database member, so membership cannot say
+ * anything about `up_interrupt_context` in `arch/arm/include/armv7-m/irq.h` while
+ * its `armv7-a`, `armv8-m` and `sim` siblings are offered as equals. The build's
+ * own `-march=armv7-m` does name the directory the compiler selects, and that is
+ * the same kind of fact as membership: about the build, not about the mention.
+ *
+ * Never added on top of {@link BUILD_SIGNAL}; see `CompileCommands.ts`.
+ */
+export const BUILD_TARGET = {
+  points: 1,
+  reason: 'build target',
 } as const;
 
 /**
