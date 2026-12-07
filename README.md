@@ -9,7 +9,7 @@
 Put the cursor on a name written in your Markdown and jump to its source. CodePort brings
 go-to-definition, Peek, Find All References and hover to fenced code blocks and inline code, plus
 clickable `path/file.c:42` links — backed by a [CodeGraph](https://github.com/colbymchenry/codegraph)
-index.
+index. One switch (`codeport.source.enabled`) extends the same jumps to source files themselves.
 
 ## Quick start
 
@@ -40,6 +40,7 @@ and press **F12** (or **Ctrl+Click**).
 | I want to… | Do this |
 | --- | --- |
 | jump to the definition | **F12** / **Ctrl+Click** on `nx_start()` in code or inline code |
+| jump inside a source file | turn on `codeport.source.enabled`, then **F12** on any name in C, C++, Rust, Go, TypeScript, … |
 | peek without leaving the note | **Alt+F12** |
 | know where the answer came from | hover: signature, `file:line`, and the evidence behind the pick |
 | find every use | **Shift+F12** |
@@ -69,6 +70,19 @@ A name with several definitions opens the usual Peek list. In C/C++ projects tha
 compiles, or the architecture directory its `-march`/`-mcpu` names, which is how an arch-specific header
 gets a precise jump too.
 
+## Source files (opt-in)
+
+`codeport.source.enabled` extends the same navigation to source files. With it on, **F12**, **Alt+F12**
+and **Shift+F12** work on the name under the cursor in C, C++, Rust, Go, Python, TypeScript, Java and
+the other languages CodeGraph indexes. Nothing is parsed locally: the identifier is looked up in the
+graph, so this is navigation for a tree with no language server — a kernel, a bare build — not a
+replacement for clangd where clangd works.
+
+It is off by default and meant as the fallback: turn it on where nothing else navigates — a kernel tree
+without `compile_commands.json`. Where a language server does answer, CodePort's candidates would join
+its results in the same Peek list, so two engines end up answering the same request. Hover stays
+Markdown-only: two hovers on every identifier is noise.
+
 ## Path links
 
 Any file type, and a link appears only when the target exists.
@@ -91,6 +105,7 @@ Path links never touch the graph, so they work even without CodeGraph.
 | `codeport.definition.enabled` | `true` | go-to-definition in Markdown |
 | `codeport.references.enabled` | `true` | Find All References |
 | `codeport.hover.enabled` | `true` | hover |
+| `codeport.source.enabled` | `false` | go-to-definition and Find All References inside source files; use it only where no other extension jumps there |
 | `codeport.codeLink.searchPaths` | `[]` | extra bases for relative path links |
 | `codeport.trace` | `messages` | `CodePort: Show Log` verbosity (`off` still shows warnings and errors) |
 
@@ -118,6 +133,9 @@ into the index — files, languages, ignores — is CodeGraph's own `codegraph.j
 - **Compiler-grade semantics.** Overloads, templates and `#ifdef` branches are matched by name and
   import, so an ambiguous name can pick the wrong candidate — hover shows the evidence it used.
 - **Links inside fenced code.** Markdown does not render them, so Insert Source Link is inline-code only.
+- **Type-aware source navigation.** In a source file the mention is the identifier under the cursor, so a
+  member access is looked up by its own name, and a name defined in two checkouts opens a Peek list
+  instead of guessing which one you meant.
 
 ## Troubleshooting
 
@@ -126,6 +144,7 @@ into the index — files, languages, ignores — is CodeGraph's own `codegraph.j
 | "no definition found" | `CodePort: Show Log`. Usually the project has no index (`codegraph index`), or the name is a macro |
 | "CodeGraph was not found" | `npm i -g @colbymchenry/codegraph` — CodePort loads it from `PATH` |
 | wrong definition for an ambiguous name | hover to see the evidence; write the qualified form (`` `nx::start()` ``) |
+| F12 does nothing inside a `.c` file | enable `codeport.source.enabled`; with a language server installed, its answer is the one you get by default |
 | stale after a refactor | run `codegraph sync` in the project |
 
 ## More

@@ -1,8 +1,8 @@
 {
   "name": "codeport",
   "displayName": "CodePort \u2014 Navigate Markdown to Source Code",
-  "description": "Bring source-code navigation to Markdown. Resolve symbols in code blocks and inline code through a CodeGraph code graph, read in-process with no language server.",
-  "version": "0.2.7",
+  "description": "Bring source-code navigation to Markdown \u2014 and, behind a switch, to source files. Resolve symbols through a CodeGraph code graph, read in-process with no language server.",
+  "version": "0.3.0",
   "publisher": "RongBaichuan",
   "author": "rong baichuan",
   "license": "MIT",
@@ -136,6 +136,11 @@
           "type": "boolean",
           "default": true,
           "description": "Enable hover information (symbol kind, signature, definition site) inside Markdown code blocks and inline code."
+        },
+        "codeport.source.enabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "Enable go-to-definition and Find All References inside source files (C, C++, Rust, Go, TypeScript, \u2026), answered from the same CodeGraph index. Off by default; recommended only where no other extension provides jumps for that language, so two engines do not answer the same request."
         },
         "codeport.codeLink.searchPaths": {
           "type": "array",

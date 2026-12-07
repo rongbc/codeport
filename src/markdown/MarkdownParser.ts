@@ -12,7 +12,7 @@
 
 import { findFencedBlocks, type FencedBlock } from './CodeBlock.ts';
 import { findInlineCodeSpans } from './CodeSpan.ts';
-import { lineOffsets, rangeFromOffsets, splitLines, isKeyword } from '../util/text.ts';
+import { lineOffsets, rangeFromOffsets, splitLines, isKeyword, looksLikeMacro } from '../util/text.ts';
 import { rangeContains, type Position, type Range, type SymbolReference } from '../types.ts';
 
 export interface ParsedMarkdown {
@@ -55,11 +55,6 @@ function overlapsAny(ranges: readonly SkipRange[], start: number, end: number): 
     if (start < r.end && end > r.start) return true;
   }
   return false;
-}
-
-/** `SOME_MACRO` style names are surfaced as a macro hint. */
-function looksLikeMacro(name: string): boolean {
-  return name.length >= 3 && /^[A-Z][A-Z0-9_]*$/.test(name);
 }
 
 interface ExtractionContext {

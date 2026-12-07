@@ -168,6 +168,14 @@ export function installVscodeStub(options: StubOptions): StubHandle {
 
   const disposable = () => ({ dispose: () => void state.disposed.count++ });
 
+  /** Language ids a selector (object or array) covers. */
+  function selectorLanguages(selector: any): string[] {
+    const filters = Array.isArray(selector) ? selector : [selector];
+    return filters
+      .map((filter) => filter?.language)
+      .filter((language): language is string => typeof language === 'string');
+  }
+
   /** Provider implementations captured at registration time, keyed by kind. */
   const registered = new Map<string, any>();
 
@@ -205,11 +213,12 @@ export function installVscodeStub(options: StubOptions): StubHandle {
     },
     languages: {
       registerDefinitionProvider: (selector: any, provider: any) => {
-        state.registeredLanguages.add(selector.language);
+        for (const language of selectorLanguages(selector)) state.registeredLanguages.add(language);
         registered.set('definition', provider);
         return disposable();
       },
-      registerReferenceProvider: (_selector: any, provider: any) => {
+      registerReferenceProvider: (selector: any, provider: any) => {
+        for (const language of selectorLanguages(selector)) state.registeredLanguages.add(language);
         registered.set('reference', provider);
         return disposable();
       },

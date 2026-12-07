@@ -69,3 +69,12 @@ const KEYWORDS = new Set([
 export function isKeyword(word: string): boolean {
   return KEYWORDS.has(word);
 }
+
+/**
+ * `SOME_MACRO`-shaped names, which CodeGraph cannot model (it has no macro node
+ * kind) but which a reader still expects the jump to try. Used as a kind hint, so
+ * a callable-shaped mention never gets it.
+ */
+export function looksLikeMacro(name: string): boolean {
+  return name.length >= 3 && /^[A-Z][A-Z0-9_]*$/.test(name);
+}

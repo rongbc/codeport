@@ -8,7 +8,8 @@
 
 把光标放在 Markdown 里写下的名字上，直接跳到它的源码。CodePort 把跳转定义、Peek、查找所有引用、Hover
 带进笔记的围栏代码块与行内代码，外加可点击的 `path/file.c:42` 链接 —— 底层读
-[CodeGraph](https://github.com/colbymchenry/codegraph) 索引。
+[CodeGraph](https://github.com/colbymchenry/codegraph) 索引。打开 `codeport.source.enabled` 后，同一套
+跳转也作用于源码文件本身。
 
 ## 快速上手
 
@@ -38,6 +39,7 @@ cd <你的项目> && codegraph index
 | 我想…… | 操作 |
 | --- | --- |
 | 跳到定义 | 光标放在代码或行内代码里的 `nx_start()` 上，**F12** / **Ctrl+Click** |
+| 在源码文件里跳转 | 打开 `codeport.source.enabled`，然后在 C、C++、Rust、Go、TypeScript 等文件里对任意名字按 **F12** |
 | 不离开笔记看定义 | **Alt+F12** |
 | 知道为什么是这个定义 | 悬停：签名、`file:line`，以及这次判断依据的证据 |
 | 找出所有使用 | **Shift+F12** |
@@ -65,6 +67,17 @@ nxsched_add_readytorun(tcb);
 同名多定义会给出通常的 Peek 列表。C/C++ 项目若有 `compile_commands.json`，列表收窄成这次构建真正使用的那个
 定义——它编译的翻译单元，或 `-march`/`-mcpu` 指定的架构目录，所以架构相关头文件也能精准跳转。
 
+## 源码文件（可选）
+
+`codeport.source.enabled` 把同一套导航扩展到源码文件。打开后，**F12**、**Alt+F12**、**Shift+F12**
+作用于光标下的标识符，覆盖 C、C++、Rust、Go、Python、TypeScript、Java 等 CodeGraph 建了索引的语言。
+本地不做解析，标识符直接查图谱 —— 所以它给的是没有语言服务器的代码树（内核、裸构建）里的导航，
+而不是 clangd 的替代品。
+
+默认关闭，定位是兜底：在没有任何其他跳转能力的地方才开，比如没有 `compile_commands.json` 的内核树。
+语言服务器已经认得这个文件时，CodePort 的候选会和它的结果并排出现在同一个 Peek 列表里，等于两个引擎
+回答同一个请求。Hover 仍然只作用于 Markdown —— 每个标识符弹两个 Hover 是噪声。
+
 ## 路径链接
 
 任意文件类型都行，而且只有目标真实存在时才生成链接。
@@ -87,6 +100,7 @@ CodeGraph 也能用。
 | `codeport.definition.enabled` | `true` | Markdown 里的跳转定义 |
 | `codeport.references.enabled` | `true` | 查找所有引用 |
 | `codeport.hover.enabled` | `true` | Hover |
+| `codeport.source.enabled` | `false` | 源码文件里的跳转定义与查找所有引用；建议在没有其他跳转能力时再开 |
 | `codeport.codeLink.searchPaths` | `[]` | 相对路径链接的额外起始目录 |
 | `codeport.trace` | `messages` | `CodePort: Show Log` 的日志级别（`off` 仍报告警告与错误） |
 
@@ -114,6 +128,8 @@ CodeGraph 也能用。
 - **编译器级语义。** 重载、模板、`#ifdef` 分支都按名字与 import 匹配，歧义名字可能选中错的那个 ——
   悬停会写出用了哪些证据。
 - **围栏代码块里的链接。** Markdown 不在那里渲染链接，所以插入源码链接只改行内代码。
+- **带类型语义的源码导航。** 源码文件里的「提及」就是光标下的标识符，所以成员访问按成员名去查，
+  同一个名字在两份代码树下都有定义时给出 Peek 列表，而不是猜你指的是哪一份。
 
 ## 排错
 
@@ -122,6 +138,7 @@ CodeGraph 也能用。
 | 「no definition found」 | 打开 `CodePort: Show Log`。通常是项目没建索引（`codegraph index`），或者这个名字是宏 |
 | 「CodeGraph was not found」 | `npm i -g @colbymchenry/codegraph` —— CodePort 从 `PATH` 加载它 |
 | 歧义名字跳错了 | 悬停看证据；在笔记里写限定形式（`` `nx::start()` ``） |
+| 在 `.c` 文件里按 F12 没反应 | 打开 `codeport.source.enabled`；装了语言服务器时，默认拿到的是它的结果 |
 | 大改之后结果过期 | 在项目里跑 `codegraph sync` |
 
 ## 更多

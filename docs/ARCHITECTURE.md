@@ -69,6 +69,8 @@ src/
 │   ├── MarkdownParser.ts        code regions → SymbolReference[], symbolAt(), parse cache
 │   ├── CodeBlock.ts             fenced blocks (``` / ~~~), info string → language id
 │   └── CodeSpan.ts              inline code spans (CommonMark backtick-run rules)
+├── source/
+│   └── SourceSymbol.ts          source file → SymbolReference (the identifier at the cursor)
 ├── resolution/
 │   ├── Resolver.ts              SymbolResolver, ResolveContext, ResolutionResult, candidate
 │   ├── Ranking.ts               the evidence signals, and the reasons they produce
@@ -102,6 +104,13 @@ interface SymbolReference {
 
 The parser only scans fenced code blocks and inline code spans, never prose, and it explicitly skips file
 mentions (`src/main.c:42`) and URLs so those stay owned by the code-link provider.
+
+A source file is read by `source/SourceSymbol.ts` instead, when `codeport.source.enabled` is on. It is a
+tokenizer, not a parser: the (possibly `ns::`-qualified) identifier at the cursor becomes the mention, and
+its `language` is the document's VS Code id normalised to CodePort's own id. `CodePort.symbolAtPosition()`
+dispatches on the document's language id, so both paths hand the same `SymbolReference` shape to the same
+resolver. Because no syntax is understood, a member access is looked up by the member's own name, and only
+the evidence signals in `Ranking.ts` can separate two same-named definitions.
 
 ### Resolvers and results
 
@@ -321,6 +330,7 @@ its configuration lives in the project's `codegraph.json` and `.codegraph/` dire
 | `codeport.definition.enabled` | go-to-definition |
 | `codeport.references.enabled` | Find All References |
 | `codeport.hover.enabled` | hover |
+| `codeport.source.enabled` | go-to-definition and Find All References inside source files |
 | `codeport.codeLink.searchPaths` | extra path-link bases: absolute or workspace-root-relative |
 | `codeport.trace` | log level |
 
@@ -329,9 +339,11 @@ its configuration lives in the project's `codegraph.json` and `.codegraph/` dire
 | File | Covers |
 |---|---|
 | `test/markdown.test.ts` | inline/fenced extraction, keyword and path/URL skipping, CommonMark backtick rules, cursor resolution |
+| `test/source.test.ts` | source identifier extraction: cursor containment, call shape, qualified names, keyword skipping, language normalisation |
 | `test/codegraph.test.ts` | the two coordinate/path conversions, kind mapping, container derivation, graph discovery, SDK lookup and loading, the per-root index cache |
 | `test/resolution.test.ts` | every ranking signal and contradiction, kinds/qualifier agreement, merge ordering, pipeline error isolation and cancellation, the resolver end to end over a fixture graph, build narrowing (CDB lookup, no-answer fallback, strong-over-weak, target-matched headers, cap interaction) and its database finder/parse/cache, including `-march`/`-mcpu` extraction from `arguments` and `command` |
 | `test/activation.test.ts` | **the real esbuild bundle** on a stubbed VS Code API and a temporary project: provider/command registration, definition, hover provenance, hover source fallback, references with exact call sites, **path links** (any file type, the note's own directory, configured absolute/workspace-relative search paths) |
+| `test/source-activation.test.ts` | the same bundle, entered from a `.c` file with `codeport.source.enabled` on: definition, references, and the silent miss that keeps a language server's answer authoritative |
 | `test/degradation.test.ts` | no index, an unopenable index, a macro that cannot be indexed, and path links in all three states |
 | `test/architecture.test.ts` | the enforced invariants: nothing below `core/` imports `vscode`, no TypeScript parameter properties, CodeGraph is never statically imported, contributed/registered/read settings stay consistent |
 

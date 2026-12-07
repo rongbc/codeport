@@ -24,17 +24,22 @@ export function createReferenceProvider(codeport: CodePort): vscode.ReferencePro
       token: vscode.CancellationToken
     ): Promise<vscode.Location[] | undefined> {
       const config = codeport.getConfig();
-      if (!config.enabled || !config.referencesEnabled) return undefined;
+      if (!config.enabled) return undefined;
+
+      const source = !codeport.isMarkdownDocument(document);
+      if (source ? !config.sourceEnabled : !config.referencesEnabled) return undefined;
 
       const reference = codeport.symbolAtPosition(document, position);
       if (!reference) return undefined;
 
       const outcome = await codeport.resolve(reference, document, token);
       if (token.isCancellationRequested || outcome.candidates.length === 0) {
-        void vscode.window.setStatusBarMessage(
-          `$(search) CodePort: no definition to search references for "${reference.name}"`,
-          5000
-        );
+        if (!source) {
+          void vscode.window.setStatusBarMessage(
+            `$(search) CodePort: no definition to search references for "${reference.name}"`,
+            5000
+          );
+        }
         return undefined;
       }
 
@@ -63,10 +68,12 @@ export function createReferenceProvider(codeport: CodePort): vscode.ReferencePro
       }
 
       if (locations.length === 0) {
-        void vscode.window.setStatusBarMessage(
-          `$(search) CodePort: no references found for "${reference.name}"`,
-          5000
-        );
+        if (!source) {
+          void vscode.window.setStatusBarMessage(
+            `$(search) CodePort: no references found for "${reference.name}"`,
+            5000
+          );
+        }
         return undefined;
       }
       return locations;

@@ -195,10 +195,24 @@ function fakeDocument(text: string): any {
   return documentAt(path.join(workspace, 'docs', `notes-${++documentCounter}.md`), text);
 }
 
+/** A source file, which the source-file path (not the Markdown parser) serves. */
+function sourceDocument(text: string, languageId = 'c'): any {
+  const document = documentAt(
+    path.join(workspace, 'src', `source-${++documentCounter}.c`),
+    text
+  );
+  document.languageId = languageId;
+  return document;
+}
+
 const token = { isCancellationRequested: false };
 
-test('activation registers the Markdown providers and commands', () => {
-  assert.deepEqual([...handle.stub.registeredLanguages], ['markdown']);
+test('activation registers the Markdown and source providers and commands', () => {
+  const languages = [...handle.stub.registeredLanguages];
+  assert.equal(languages[0], 'markdown', 'the Markdown providers come first');
+  for (const language of ['c', 'cpp', 'rust', 'go', 'python', 'typescript']) {
+    assert.ok(languages.includes(language), `${language} source files must be covered`);
+  }
   for (const kind of ['definition', 'reference', 'hover', 'documentLink']) {
     assert.ok(handle.providers.has(kind), `${kind} provider must be registered`);
   }
@@ -336,6 +350,17 @@ test('find-all-references returns the exact usage site plus the declaration', as
   assert.equal(callSite.range.start.character, 4);
   // The range covers the referenced name, which the edge carried as `refName`.
   assert.equal(callSite.range.end.character, 4 + 'nx_start'.length);
+});
+
+test('source files stay untouched until codeport.source.enabled is on', async () => {
+  const provider = handle.providers.get('definition');
+  // `nx_start` is indexed, so a hit here would mean the switch is ignored.
+  const document = sourceDocument('void boot(void) { nx_start(); }\n');
+  assert.equal(
+    await provider.provideDefinition(document, { line: 0, character: 20 }, token),
+    undefined,
+    'the source-file path is opt-in'
+  );
 });
 
 test('prose and unindexed names yield nothing instead of a wrong guess', async () => {

@@ -23,6 +23,7 @@ import { findGraphRoot, type CodegraphStats } from '../codegraph/sdk.ts';
 import { CodegraphResolver } from '../resolution/CodegraphResolver.ts';
 import { ResolverPipeline } from '../resolution/ResolverPipeline.ts';
 import { MarkdownParserCache, symbolAt, type ParsedMarkdown } from '../markdown/MarkdownParser.ts';
+import { symbolAtSource } from '../source/SourceSymbol.ts';
 import { readConfig, type CodePortConfig } from '../config.ts';
 import { Logger } from '../logger.ts';
 import { CONFIG_SECTION } from '../constants.ts';
@@ -163,12 +164,26 @@ export class CodePort {
     return chosen;
   }
 
-  /** The symbol mention under (or just left of) a cursor position. */
+  /** True for a document the Markdown parser owns. */
+  isMarkdownDocument(document: vscode.TextDocument): boolean {
+    return document.languageId === 'markdown';
+  }
+
+  /**
+   * The symbol mention under (or just left of) a cursor position.
+   *
+   * A Markdown note is parsed for code regions; any other document is read as a
+   * source file, where the identifier at the cursor is the mention. Which of the
+   * two the caller may use is the caller's policy — `codeport.source.enabled`
+   * gates the source path at the provider.
+   */
   symbolAtPosition(
     document: vscode.TextDocument,
     position: vscode.Position
   ): SymbolReference | undefined {
-    return symbolAt(this.readDocument(document), fromVsPosition(position));
+    const at = fromVsPosition(position);
+    if (this.isMarkdownDocument(document)) return symbolAt(this.readDocument(document), at);
+    return symbolAtSource(document.getText(), at, document.languageId);
   }
 
   /* ------------------------------ resolving ------------------------------ */

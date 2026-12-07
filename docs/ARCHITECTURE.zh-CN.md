@@ -67,6 +67,8 @@ src/
 │   ├── MarkdownParser.ts        代码区域 → SymbolReference[]、symbolAt()、解析缓存
 │   ├── CodeBlock.ts             围栏块（``` / ~~~），info string → 语言 id
 │   └── CodeSpan.ts              行内代码（CommonMark 反引号 run 规则）
+├── source/
+│   └── SourceSymbol.ts          源码文件 → SymbolReference（光标下的标识符）
 ├── resolution/
 │   ├── Resolver.ts              SymbolResolver, ResolveContext, ResolutionResult, candidate
 │   ├── Ranking.ts               证据信号，以及它们产生的依据文案
@@ -100,6 +102,12 @@ interface SymbolReference {
 
 解析器只扫围栏代码块与行内代码，从不扫正文，并且显式跳过文件提及（`src/main.c:42`）与 URL —— 那些
 留给路径链接 provider。
+
+源码文件由 `source/SourceSymbol.ts` 读，前提是打开了 `codeport.source.enabled`。它是分词器而不是解析器：
+光标下的标识符（可以带 `ns::` 限定）就是提及，`language` 取文档的 VS Code 语言 id 并归一化成 CodePort
+自己的 id。`CodePort.symbolAtPosition()` 按文档语言 id 分派，两条路径交给同一个 resolver 的是同一种
+`SymbolReference`。因为没有语法知识，成员访问按成员名去查，两个同名定义只能靠 `Ranking.ts` 里的证据信号
+区分。
 
 ### Resolver 与结果
 
@@ -291,6 +299,7 @@ Definition provider 的「找不到」提示会明确指出这一点。
 | `codeport.definition.enabled` | 跳转定义 |
 | `codeport.references.enabled` | 查找所有引用 |
 | `codeport.hover.enabled` | Hover |
+| `codeport.source.enabled` | 源码文件里的跳转定义与查找所有引用 |
 | `codeport.codeLink.searchPaths` | 路径链接的额外起始目录：绝对路径或工作区根相对路径 |
 | `codeport.trace` | 日志级别 |
 
@@ -299,9 +308,11 @@ Definition provider 的「找不到」提示会明确指出这一点。
 | 文件 | 覆盖 |
 |---|---|
 | `test/markdown.test.ts` | 行内/围栏提取、关键字与路径/URL 跳过、CommonMark 反引号规则、光标命中 |
+| `test/source.test.ts` | 源码标识符提取：光标包含、调用形状、限定名、关键字跳过、语言归一化 |
 | `test/codegraph.test.ts` | 两处坐标/路径换算、类型映射、container 拆分、图谱发现、SDK 定位与加载、单根缓存 |
 | `test/resolution.test.ts` | 每个排序信号与矛盾信号、类型/限定符一致性、合并排序、管线错误隔离与取消、resolver 对 fixture 图谱的端到端、构建收窄（CDB 定位/无答案回退/强压弱/目标目录匹配的头文件/与上限的先后）及其数据库的解析与缓存（含从 `arguments` 与 `command` 提取 `-march`/`-mcpu`） |
 | `test/activation.test.ts` | **真实 esbuild bundle** 跑在桩化 VS Code API 与临时项目上：provider/命令注册、跳转定义、Hover 来源、Hover 源码回退、带精确调用点的引用、**路径链接**（任意文件类型、笔记所在目录、配置的绝对/工作区相对起始路径） |
+| `test/source-activation.test.ts` | 同一个 bundle，从 `.c` 文件进入并打开 `codeport.source.enabled`：跳转定义、查找引用，以及让语言服务器结果保持权威的静默未命中 |
 | `test/degradation.test.ts` | 没有索引、索引打不开、宏无法索引，以及这三种状态下路径链接照常工作 |
 | `test/architecture.test.ts` | 被强制的不变量：`core/` 以下不 import `vscode`、不使用 TypeScript 参数属性、CodeGraph 永不被静态 import、贡献/注册/读取的设置保持一致 |
 

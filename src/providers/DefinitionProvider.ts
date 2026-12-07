@@ -19,7 +19,10 @@ export function createDefinitionProvider(codeport: CodePort): vscode.DefinitionP
       token: vscode.CancellationToken
     ): Promise<vscode.Definition | undefined> {
       const config = codeport.getConfig();
-      if (!config.enabled || !config.definitionEnabled) return undefined;
+      if (!config.enabled) return undefined;
+
+      const source = !codeport.isMarkdownDocument(document);
+      if (source ? !config.sourceEnabled : !config.definitionEnabled) return undefined;
 
       const reference = codeport.symbolAtPosition(document, position);
       if (!reference) return undefined;
@@ -28,6 +31,9 @@ export function createDefinitionProvider(codeport: CodePort): vscode.DefinitionP
       if (token.isCancellationRequested) return undefined;
 
       if (outcome.candidates.length === 0) {
+        // A miss in a source file is routine — a language server usually owns
+        // that answer — so only a Markdown miss deserves an explanation.
+        if (source) return undefined;
         const detail = outcome.results.find((result) => result.error)?.error;
         const hint = detail ? ` (${detail})` : await graphHint(codeport, document);
         void vscode.window.setStatusBarMessage(

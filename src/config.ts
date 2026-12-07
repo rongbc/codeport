@@ -22,6 +22,7 @@ export interface CodePortConfig {
   readonly definitionEnabled: boolean;
   readonly referencesEnabled: boolean;
   readonly hoverEnabled: boolean;
+  readonly sourceEnabled: boolean;
   readonly codeLinkSearchPaths: readonly string[];
   readonly trace: LogLevel;
 }
@@ -33,6 +34,7 @@ export function readConfig(): CodePortConfig {
     definitionEnabled: config.get<boolean>('definition.enabled', true),
     referencesEnabled: config.get<boolean>('references.enabled', true),
     hoverEnabled: config.get<boolean>('hover.enabled', true),
+    sourceEnabled: config.get<boolean>('source.enabled', false),
     codeLinkSearchPaths: readSearchPaths(config),
     trace: config.get<LogLevel>('trace', 'messages'),
   };

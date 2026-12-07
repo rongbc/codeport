@@ -2,6 +2,30 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.3.0] - 2026-12-07
+
+### Added
+
+- **Source files navigate too, behind a switch.** `codeport.source.enabled` extends go-to-definition and
+  Find All References to the name under the cursor in C, C++, Rust, Go, Python, TypeScript, Java and the
+  rest of CodeGraph's languages. `source/SourceSymbol.ts` extracts the identifier — a tokenizer, not a
+  parser, so the graph supplies the meaning exactly as it does for a Markdown mention, and a call-shaped
+  mention still carries a `function` kind hint. `CodePort.symbolAtPosition()` dispatches on the document's
+  language id; the Markdown path is unchanged.
+- **The switch is off by default.** Where a language server already answers, CodePort's candidates would
+  join its results in the same Peek list, so the feature is opt-in. Enabling it costs nothing when the
+  name is unknown: the graph query is the only work done.
+- **A source-file miss is silent.** The status-bar explanation ("no definition found … run codegraph
+  index") remains Markdown-only, because in a source file a miss is routine and the language server's
+  answer — not a status message from a second engine — is what the user should see.
+- `test/source.test.ts` covers the extractor (cursor containment, call shape, qualified names, keywords,
+  language normalisation); `test/source-activation.test.ts` runs the bundled extension with the switch on
+  against a fixture graph. 119 tests pass.
+
+### Changed
+
+- Hover stays Markdown-only: registering it for source files would put two hovers on every identifier.
+
 ## [0.2.7] - 2026-10-28
 
 ### Fixed
