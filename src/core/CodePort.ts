@@ -12,11 +12,12 @@
  * parts unit-testable. Note where the project root comes from: CodePort used to
  * run a project detector to decide which language server to start. CodeGraph owns
  * that question now — it finds its own graph by walking up from a file — so the
- * workspace folder is all that is left to look up. A document opened by a path
- * outside every folder still gets one; see {@link CodePort.workspaceRootFor}.
+ * only thing left to look up is which folder holds a graph the document can use;
+ * see {@link CodePort.workspaceRootsFor}.
  */
 
 import * as vscode from 'vscode';
+import fs from 'node:fs';
 import path from 'node:path';
 import { CodegraphIndexService, type CodegraphIndex } from '../codegraph/CodegraphIndex.ts';
 import { findGraphRoot, type CodegraphStats } from '../codegraph/sdk.ts';
@@ -140,27 +141,55 @@ export class CodePort {
   }
 
   /**
-   * The project root a mention in `document` is resolved against.
+   * Roots a mention in `document` may be resolved against, most specific first.
    *
-   * The workspace folder that owns the document wins. A document can instead be
-   * opened by a path outside every folder — a note reached through a symlink
-   * (`note/` -> `../eos_note/nuttx`) is exactly the case this extension exists
-   * for, and VS Code reports no owning folder for the real path — so the window's
-   * own folders are the only defensible answer left, a folder with a graph first.
-   * That is a heuristic only when the window has several roots; with one, it is
-   * the only answer.
+   * The owning workspace folder does not have to be the folder that holds the
+   * graph: a multi-root window puts a notes folder next to its source folder, and
+   * a note opened by its real path sits outside every folder. So the order is:
+   *
+   * 1. a graph nested in the owning folder around the document;
+   * 2. the owning folder, when a graph covers it;
+   * 3. a graph found by walking up from the document's own path;
+   * 4. every workspace folder a graph covers;
+   * 5. the owning folder, then the window's folders, so path links still have a
+   *    base when no graph exists anywhere.
    */
-  workspaceRootFor(document: vscode.TextDocument): string | undefined {
-    const folder = vscode.workspace.getWorkspaceFolder(document.uri);
-    if (folder) return folder.uri.fsPath;
+  workspaceRootsFor(document: vscode.TextDocument): string[] {
+    const roots: string[] = [];
+    const push = (root: string | undefined): void => {
+      if (root && !roots.includes(root)) roots.push(root);
+    };
 
-    const roots = (vscode.workspace.workspaceFolders ?? []).map((each) => each.uri.fsPath);
-    const chosen = roots.find((root) => findGraphRoot(root) !== undefined) ?? roots[0];
-    this.logger.trace(
-      chosen
-        ? `document outside the workspace; using ${chosen}`
-        : 'document outside the workspace and no workspace folder is open'
-    );
+    const folder = vscode.workspace.getWorkspaceFolder(document.uri);
+    const folderPath = folder?.uri.fsPath;
+    const folderGraph = folderPath ? findGraphRoot(folderPath) : undefined;
+    const folders = (vscode.workspace.workspaceFolders ?? []).map((each) => each.uri.fsPath);
+    const documentGraph = graphRootForFile(document.uri.fsPath);
+    const nestedGraph =
+      folderPath && documentGraph && documentGraph !== folderGraph &&
+      isInside(folderPath, documentGraph)
+        ? documentGraph
+        : undefined;
+
+    push(nestedGraph);
+    if (folderPath && folderGraph) push(folderPath);
+    if (documentGraph && documentGraph !== folderGraph) push(documentGraph);
+    for (const root of folders) {
+      if (findGraphRoot(root) !== undefined) push(root);
+    }
+    push(folderPath);
+    for (const root of folders) push(root);
+
+    if (roots.length === 0) {
+      this.logger.trace('document is outside the workspace and no workspace folder is open');
+    }
+    return roots;
+  }
+
+  /** The first root a mention in `document` is resolved against. */
+  workspaceRootFor(document: vscode.TextDocument): string | undefined {
+    const chosen = this.workspaceRootsFor(document)[0];
+    if (chosen) this.logger.trace(`document "${document.uri.toString()}" resolves against ${chosen}`);
     return chosen;
   }
 
@@ -194,20 +223,31 @@ export class CodePort {
     document: vscode.TextDocument,
     token?: vscode.CancellationToken
   ): Promise<ResolutionOutcome> {
-    const documentUri = document.uri.toString();
-    const context: ResolveContext = {
-      reference,
-      documentUri,
-      position: reference.range.start,
-      language: reference.language,
-      workspaceRoot: this.workspaceRootFor(document),
-      isCancelled: token ? () => token.isCancellationRequested : undefined,
-    };
-
     if (token?.isCancellationRequested) {
       return { candidates: [], results: [], durationMs: 0 };
     }
-    return this.pipeline.resolve(context);
+
+    const documentUri = document.uri.toString();
+    const roots = this.workspaceRootsFor(document);
+    if (roots.length === 0) return { candidates: [], results: [], durationMs: 0 };
+
+    let last: ResolutionOutcome | undefined;
+    for (const workspaceRoot of roots) {
+      if (token?.isCancellationRequested) break;
+      this.logger.trace(`resolve "${reference.raw}" against ${workspaceRoot}`);
+      const context: ResolveContext = {
+        reference,
+        documentUri,
+        position: reference.range.start,
+        language: reference.language,
+        workspaceRoot,
+        isCancelled: token ? () => token.isCancellationRequested : undefined,
+      };
+      const outcome = await this.pipeline.resolve(context);
+      if (outcome.candidates.length > 0) return outcome;
+      last ??= outcome;
+    }
+    return last ?? { candidates: [], results: [], durationMs: 0 };
   }
 
   /**
@@ -315,4 +355,30 @@ export class CodePort {
 /** CodeGraph stores file paths relative to the project root. */
 function resolveNodeFile(root: string, filePath: string): string {
   return path.isAbsolute(filePath) ? filePath : path.resolve(root, filePath);
+}
+
+/**
+ * The nearest graph covering a document's own path.
+ *
+ * The lexical walk comes first so a note opened through a symlink inside the
+ * indexed tree still finds that graph; the symlink-resolved walk is the fallback
+ * for a note whose path leads into an indexed tree from outside it.
+ */
+function graphRootForFile(filePath: string): string | undefined {
+  if (!path.isAbsolute(filePath)) return undefined;
+  const directory = path.dirname(filePath);
+  const direct = findGraphRoot(directory);
+  if (direct) return direct;
+  try {
+    const real = fs.realpathSync(directory);
+    return real === directory ? undefined : findGraphRoot(real);
+  } catch {
+    return undefined;
+  }
+}
+
+/** True when `child` is `parent` or lies below it. */
+function isInside(parent: string, child: string): boolean {
+  const relative = path.relative(parent, child);
+  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
 }

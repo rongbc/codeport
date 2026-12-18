@@ -53,10 +53,9 @@ export function createDocumentLinkProvider(codeport: CodePort): vscode.DocumentL
       if (!config.enabled) return [];
 
       const options: TargetOptions = { searchPaths: config.codeLinkSearchPaths };
-      // The note may be opened by a path outside the workspace (the symlinked
-      // `note/` vault), where `getWorkspaceFolder` reports nothing; a *relative*
-      // search path is useless without a root, so ask CodePort for the same one
-      // the resolver uses.
+      // The note may sit in a workspace folder without a graph or outside every
+      // folder, so a *relative* search path needs the same root the resolver
+      // picks: a folder a graph covers.
       const workspaceRoot = codeport.workspaceRootFor(document);
 
       const links: vscode.DocumentLink[] = [];

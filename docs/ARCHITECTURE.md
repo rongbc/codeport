@@ -285,10 +285,13 @@ jump to the wrong place instead of failing loudly — so both are pinned by test
 
 The graph root itself is found by walking up from a file looking for `.codegraph/codegraph.db`,
 reimplemented locally (rather than through the SDK) so that `isAvailable()` stays synchronous and correct
-before the SDK has been loaded. The walk starts at the workspace folder that owns the document. A document
-opened by a path outside every folder — the symlinked `note/` vault is the case here, and VS Code reports no
-owning folder for it — falls back to the window's own folders, the first that has a graph; that is a
-heuristic only when the window has several roots, and with one it is the only answer.
+before the SDK has been loaded. `CodePort.workspaceRootsFor()` orders the roots a document can use: a graph
+nested around the document, the owning workspace folder when a graph covers it, a graph found on the
+document's own path (lexical and symlink-resolved), every graph-bearing workspace folder, then the plain
+folders as path-link bases. Resolution tries them in order until a graph answers. Owning a folder or being
+opened by a path inside it therefore never decides whether a note can jump — a second workspace folder
+without a graph (the notes vault next to the source tree) and a note opened by its real path outside the
+window both fall through to the indexed folder.
 
 ### Capability boundary
 

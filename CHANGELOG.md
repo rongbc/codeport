@@ -2,6 +2,24 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.3.1] - 2026-12-19
+
+### Fixed
+
+- **A note in a workspace folder without a graph now resolves through a folder that has one.** Adding the
+  notes folder (`../eos_note`) to `nuttxspace.code-workspace` made VS Code report that folder as the
+  document's owner, so resolution stopped at a folder with no `.codegraph/` and the 0.2.6 outside-workspace
+  fallback never ran. A document opened by its real path had worked only while it was outside every folder.
+  `CodePort.workspaceRootsFor()` now orders every eligible root instead of trusting the owning folder
+  alone: a graph nested around the document, the owning folder when a graph covers it, a graph found on
+  the document's own path (including through symlinks), every graph-bearing workspace folder, then the
+  plain folders for path-link bases. Resolution falls through that list until a graph answers, so the
+  document's path or its workspace-folder ownership no longer decides whether a jump works; path links
+  and the hover use the same root.
+- The definition-miss hint checks every candidate root before claiming no index covers the folder.
+- `test/activation.test.ts` covers a multi-root window with a graph-less notes folder, fallthrough to a
+  second graph, and path links through the graph-bearing root. 122 tests pass.
+
 ## [0.3.0] - 2026-12-07
 
 ### Added

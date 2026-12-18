@@ -49,6 +49,8 @@ int main(void) {
 let workspace: string;
 let customRoot: string;
 let outsideRoot: string;
+let notesRoot: string;
+let otherRoot: string;
 let handle: ReturnType<typeof installVscodeStub>;
 let extension: { activate(context: unknown): unknown; deactivate(): Promise<void> };
 
@@ -76,6 +78,11 @@ before(() => {
   outsideRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'codeport-vault-'));
   fs.writeFileSync(path.join(outsideRoot, 'notes.md'), 'Call `nx_start()` to boot.\n');
   fs.symlinkSync(outsideRoot, path.join(workspace, 'note'));
+
+  // A second workspace folder that holds notes but no graph, the way a multi-root
+  // window puts `eos_note` next to `nuttxspace`.
+  notesRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'codeport-notes-'));
+  fs.writeFileSync(path.join(notesRoot, 'notes.md'), 'Call `nx_start()` to boot.\n');
 
   // The graph lives *in the workspace*, and `filePath` is relative to it — as the
   // real CodeGraph reports it.
@@ -138,9 +145,32 @@ before(() => {
     '.'
   );
 
+  // A further graph-bearing folder, so the resolver has to fall through to it
+  // when the first graph does not know the name.
+  const otherParent = fs.mkdtempSync(path.join(os.tmpdir(), 'codeport-other-'));
+  otherRoot = fakeGraphRoot(
+    otherParent,
+    {
+      nodes: [
+        node({
+          id: 'fn:other_symbol',
+          kind: 'function',
+          name: 'other_symbol',
+          language: 'c',
+          filePath: 'other.c',
+          startLine: 1,
+          endLine: 2,
+          startColumn: 4,
+          endColumn: 1,
+        }),
+      ],
+    },
+    '.'
+  );
+
   process.env.CODEGRAPH_SDK_PATH = FAKE_SDK;
   handle = installVscodeStub({
-    workspaceRoot: workspace,
+    workspaceRoots: [workspace, notesRoot, otherRoot],
     extensionPath: ROOT,
     settings: {
       'codeport.trace': 'verbose',
@@ -165,6 +195,8 @@ after(async () => {
     fs.rmSync(workspace, { recursive: true, force: true });
     fs.rmSync(customRoot, { recursive: true, force: true });
     fs.rmSync(outsideRoot, { recursive: true, force: true });
+    fs.rmSync(notesRoot, { recursive: true, force: true });
+    fs.rmSync(otherRoot, { recursive: true, force: true });
   }
 });
 
@@ -272,7 +304,7 @@ test('a note opened by its real path outside the workspace still resolves', asyn
   assert.equal(result[0].range.start.line, 6);
 
   const log = handle.stub.logLines.join('\n');
-  assert.match(log, /document outside the workspace; using /, `log: ${log}`);
+  assert.match(log, /resolve "nx_start" against /, `log: ${log}`);
   assert.match(log, /codegraph=1/);
 
   // The hover names the defining file relative to the root it actually used.
@@ -281,6 +313,48 @@ test('a note opened by its real path outside the workspace still resolves', asyn
     .provideHover(document, { line: 0, character: 8 }, token);
   assert.ok(hover);
   assert.match(String(hover.contents.value), /a\.c:7/, `got: ${String(hover.contents.value)}`);
+});
+
+test('a note in a workspace folder without a graph resolves through a folder that has one', async () => {
+  const provider = handle.providers.get('definition');
+  const document = documentAt(path.join(notesRoot, 'notes.md'), 'Call `nx_start()` to boot.\n');
+  // VS Code reports the notes folder as the owner; it holds no graph.
+  assert.equal(handle.vscode.workspace.getWorkspaceFolder(document.uri)?.uri.fsPath, notesRoot);
+
+  const result = await provider.provideDefinition(document, { line: 0, character: 15 }, token);
+  assert.ok(result, `expected a definition; log: ${handle.stub.logLines.join(' | ')}`);
+  assert.equal(result[0].uri.fsPath, path.join(workspace, 'a.c'));
+  assert.equal(result[0].range.start.line, 6);
+
+  const hover = await handle.providers
+    .get('hover')
+    .provideHover(document, { line: 0, character: 8 }, token);
+  assert.ok(hover);
+  assert.match(String(hover.contents.value), /a\.c:7/, `got: ${String(hover.contents.value)}`);
+});
+
+test('a note in a graph-less folder falls through to a second graph-bearing folder', async () => {
+  const provider = handle.providers.get('definition');
+  const document = documentAt(path.join(notesRoot, 'notes.md'), 'Call `other_symbol()`.\n');
+  const result = await provider.provideDefinition(document, { line: 0, character: 10 }, token);
+
+  assert.ok(result, `expected a definition; log: ${handle.stub.logLines.join(' | ')}`);
+  assert.equal(result[0].uri.fsPath, path.join(otherRoot, 'other.c'));
+});
+
+test('path links in a graph-less workspace folder use the graph-bearing root', async () => {
+  const document = documentAt(path.join(notesRoot, 'notes.md'), 'See `vendor/bundled.min.js`.\n');
+  const links = await handle.providers
+    .get('documentLink')
+    .provideDocumentLinks(document, token);
+  const targets = (links ?? [])
+    .filter((link: any) => link.target)
+    .map((link: any) => link.target.fsPath);
+
+  assert.ok(
+    targets.includes(path.join(workspace, 'vendor', 'bundled.min.js')),
+    `the workspace-relative search path must still apply; got ${JSON.stringify(targets)}`
+  );
 });
 
 test('path links in a note opened outside the workspace keep the workspace bases', async () => {

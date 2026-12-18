@@ -57,13 +57,14 @@ export function createDefinitionProvider(codeport: CodePort): vscode.DefinitionP
 
 /** Explain the usual reason a lookup misses. */
 async function graphHint(codeport: CodePort, document: vscode.TextDocument): Promise<string> {
-  const root = codeport.workspaceRootFor(document);
-  if (!root) return ' — this file is not inside a workspace folder';
-  const summary = await codeport.graphSummary(root);
-  if (!summary) {
-    return ` — no CodeGraph index covers this folder; run "codegraph index ${root}"`;
+  const roots = codeport.workspaceRootsFor(document);
+  if (roots.length === 0) return ' — this file is not inside a workspace folder';
+  for (const root of roots) {
+    if (await codeport.graphSummary(root)) {
+      // The overwhelmingly common miss with a healthy graph is a name CodeGraph
+      // does not model at all — preprocessor macros have no node kind.
+      return ' — not in the CodeGraph index (preprocessor macros are not indexed)';
+    }
   }
-  // The overwhelmingly common miss with a healthy graph is a name CodeGraph does
-  // not model at all — preprocessor macros have no node kind.
-  return ' — not in the CodeGraph index (preprocessor macros are not indexed)';
+  return ` — no CodeGraph index covers this folder; run "codegraph index ${roots[0]}"`;
 }

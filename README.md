@@ -117,8 +117,9 @@ into the index — files, languages, ignores — is CodeGraph's own `codegraph.j
 - VS Code 1.90 or newer.
 - CodeGraph installed and the project indexed (`codegraph index`). Without it, path links still work
   but symbol navigation reports "no definition found".
-- A folder open in the window. The note itself may live elsewhere: a file opened by a path outside the
-  folder (say, through a symlink) still resolves against the window's folder.
+- A CodeGraph index covering a project the window can reach: a workspace folder, or a folder on the
+  file's own path. The note itself may live elsewhere — in a workspace folder with no index of its own,
+  or opened by a path outside every folder — and still resolves through any indexed folder in the window.
 
 ## Commands
 

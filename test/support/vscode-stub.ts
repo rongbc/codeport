@@ -10,12 +10,15 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 import { createRequire } from 'node:module';
+import path from 'node:path';
 
 /** `require` that works from this ES module. */
 const requireCjs = createRequire(import.meta.url);
 
 export interface StubOptions {
-  readonly workspaceRoot: string;
+  readonly workspaceRoot?: string;
+  /** All workspace folders, when a multi-root window is under test. */
+  readonly workspaceRoots?: readonly string[];
   readonly settings?: Record<string, unknown>;
   /** Absolute path the extension "lives" at (so `dist/wasm` resolves). */
   readonly extensionPath: string;
@@ -179,7 +182,22 @@ export function installVscodeStub(options: StubOptions): StubHandle {
   /** Provider implementations captured at registration time, keyed by kind. */
   const registered = new Map<string, any>();
 
-  const folder = { uri: Uri.file(options.workspaceRoot), name: 'ws', index: 0 };
+  const folderPaths = options.workspaceRoots ?? (options.workspaceRoot ? [options.workspaceRoot] : []);
+  const folders = folderPaths.map((folderPath, index) => ({
+    uri: Uri.file(folderPath),
+    name: index === 0 ? 'ws' : `ws-${index}`,
+    index,
+  }));
+
+  function getWorkspaceFolder(uri: Uri): (typeof folders)[number] | undefined {
+    let best: (typeof folders)[number] | undefined;
+    for (const candidate of folders) {
+      const relative = path.relative(candidate.uri.fsPath, uri.fsPath);
+      if (relative.startsWith('..') || path.isAbsolute(relative)) continue;
+      if (!best || candidate.uri.fsPath.length > best.uri.fsPath.length) best = candidate;
+    }
+    return best;
+  }
 
   function getConfiguration(section: string): any {
     const prefix = section ? `${section}.` : '';
@@ -202,10 +220,9 @@ export function installVscodeStub(options: StubOptions): StubHandle {
     Hover,
     ConfigurationTarget: { Global: 1, Workspace: 2, WorkspaceFolder: 3 },
     workspace: {
-      workspaceFolders: [folder],
+      workspaceFolders: folders,
       isTrusted: options.trusted ?? true,
-      getWorkspaceFolder: (uri: Uri) =>
-        uri.fsPath.startsWith(options.workspaceRoot) ? folder : undefined,
+      getWorkspaceFolder,
       getConfiguration,
       onDidChangeConfiguration: () => disposable(),
       onDidChangeWorkspaceFolders: () => disposable(),
